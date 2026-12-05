@@ -141,7 +141,7 @@ let db;try{db=JSON.parse(localStorage.getItem('taller'))}catch(e){}
 db=db||{users:[{user:'admin',pw:'admin123',rol:'admin'},{user:'cajero',pw:'caja123',rol:'cajero'},{user:'mecanico',pw:'meca123',rol:'mecanico'}],clients:[],vehicles:[],orders:[],audit:[],seq:0};
 function norm(){db.cfg=db.cfg||{n:'Taller de Autos',a:'',t:'',l:'',f:'Gracias por su preferencia'};db.orders.forEach(o=>{o.disc=o.disc||0;o.fotos=o.fotos||[];o.tareas=o.tareas||[]});document.title=db.cfg.n}
 norm();
-let me=null,view='panel',openId=null,openV=null,q='';
+let me=db.users.find(u=>u.user==sessionStorage.getItem('tses')&&u.on!==false)||null,view='panel',openId=null,openV=null,q='';
 let gt=null,gx=0;
 const rep={k:'hoy',d:''};
 const TS={p:'Por hacer',e:'En proceso',h:'Hecho'};
@@ -209,7 +209,7 @@ function toast(t,ms){let e=document.getElementById('toast');if(!e){e=document.cr
 
 function img(file,max,type,qu){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const k=Math.min(1,max/Math.max(i.width,i.height));const c=document.createElement('canvas');c.width=Math.round(i.width*k);c.height=Math.round(i.height*k);c.getContext('2d').drawImage(i,0,0,c.width,c.height);ok(c.toDataURL(type,qu))};i.onerror=no;i.src=r.result};r.onerror=no;r.readAsDataURL(file)})}
 
-/* ---------- Google Drive ---------- */
+/* -Google Drive - */
 const gon=()=>gt&&Date.now()<gx;
 function gconn(){
   if(!db.cfg.cid)return alert('Primero escribe tu Client ID de Google en Configuración.');
@@ -263,27 +263,27 @@ function login(e){
   const u=db.users.find(x=>x.user==f.get('u')&&x.pw==f.get('p'));
   if(!u)return alert('Usuario o contraseña incorrectos.');
   if(u.on===false)return alert('Este usuario está desactivado.');
-  me=u;view='panel';log('Inicio de sesión','');render();
+  me=u;sessionStorage.setItem('tses',u.user);view='panel';log('Inicio de sesión','');render();
 }
 
 function render(){
   const app=document.getElementById('app');
   if(!me){
-    app.innerHTML=`<div class="auth"><section class="hero">${mark()}<h1>${esc(db.cfg.n)}</h1><p>Órdenes, cobros y saldos de tu taller en un solo lugar.</p><ul><li>${ic('check')}Tablero con el avance de cada vehículo</li><li>${ic('check')}Fotos de avance guardadas en Google Drive</li><li>${ic('check')}Abonos y saldo pendiente siempre al día</li></ul></section><section class="formside"><form class="card" onsubmit="login(event)"><h2>Iniciar sesión</h2><label>Usuario<input name="u" required autofocus></label><label>Contraseña<input name="p" type="password" required></label><button class="btn" style="width:100%;justify-content:center">Entrar</button><p class="hint">Prueba: <b>admin</b> / admin123 · <b>cajero</b> / caja123 · <b>mecanico</b> / meca123</p></form></section></div>`;
+    app.innerHTML=`<div class="auth"><section class="hero">${mark()}<h1>${esc(db.cfg.n)}</h1><p>Órdenes, cobros y saldos de tu taller en un solo lugar.</p><ul><li>${ic('check')}Tablero con el avance de cada vehículo</li><li>${ic('check')}Fotos de avance guardadas en Google Drive</li><li>${ic('check')}Abonos y saldo pendiente siempre al día</li></ul></section><section class="formside"><form class="card" onsubmit="login(event)"><h2>Iniciar sesión</h2><label>Usuario<input name="u" required autofocus></label><label>Contraseña<input name="p" type="password" required></label><button class="btn" style="width:100%;justify-content:center">Entrar</button></form></section></div>`;
     return;
   }
   const tabs=[['panel','Panel','panel'],['tablero','Tablero','board'],['ordenes','Órdenes','orders']];
   if(can('c'))tabs.push(['clientes','Clientes','users'],['vehiculos','Vehículos','car']);
   if(can('p'))tabs.push(['reportes','Reportes','chart']);
   if(can('a'))tabs.push(['bitacora','Bitácora','log'],['usuarios','Usuarios','shield'],['config','Configuración','gear']);
-  app.innerHTML=`<div class="shell"><aside><div class="brand">${mark()}<span>${esc(db.cfg.n)}</span></div>${tabs.map(t=>`<button class="${view==t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}${t[1]}</button>`).join('')}<div class="sp"></div>${can('a')?`<button onclick="bk()">${ic('down')}Respaldar</button><button onclick="rf.click()">${ic('up')}Restaurar</button><input id="rf" type="file" accept=".json" hidden onchange="rs(event)">`:''}<button onclick="cpw(me.user)">${ic('key')}Mi contraseña</button><div class="who"><div class="av">${esc(me.user[0].toUpperCase())}</div><div>${esc(me.user)}<small>${me.rol}</small></div></div><button onclick="me=null;openId=null;openV=null;render()">${ic('out')}Salir</button></aside><main>${openV?hist():openId?detalle():V[view]()}</main></div>`;
+  app.innerHTML=`<div class="shell"><aside><div class="brand">${mark()}<span>${esc(db.cfg.n)}</span></div>${tabs.map(t=>`<button class="${view==t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}${t[1]}</button>`).join('')}<div class="sp"></div>${can('a')?`<button onclick="bk()">${ic('down')}Respaldar</button><button onclick="rf.click()">${ic('up')}Restaurar</button><input id="rf" type="file" accept=".json" hidden onchange="rs(event)">`:''}<button onclick="cpw(me.user)">${ic('key')}Mi contraseña</button><div class="who"><div class="av">${esc(me.user[0].toUpperCase())}</div><div>${esc(me.user)}<small>${me.rol}</small></div></div><button onclick="sessionStorage.removeItem('tses');me=null;openId=null;openV=null;render()">${ic('out')}Salir</button></aside><main>${openV?hist():openId?detalle():V[view]()}</main></div>`;
 }
 
 const V={
   panel(){
     const rec=[...db.orders].reverse().slice(0,5);
     const hoy=db.orders.reduce((s,o)=>s+o.pays.filter(p=>!p.void&&day(p.f)==today()).reduce((a,p)=>a+p.m,0),0);
-    return head('Panel','Resumen de la operación del taller',can('o')?addBtn('nOrd()','Nueva orden'):'')+
+    return head('Panel','Resumen de la operación del taller',can('o')?addBtn('nOrd()','Nueva orden'):'')+(can('a')&&(!db.cfg.bk||Date.now()-db.cfg.bk>6048e5)?`<div class="card" style="margin-bottom:16px;border-left:4px solid var(--y)">Hace más de 7 días que no respaldas. <button class="btn sm" onclick="bk()">Respaldar ahora</button></div>`:'')+
     `<div class="stats">${stat('orders','Órdenes activas',db.orders.filter(o=>live(o)&&o.estado!='Entregado').length)}${stat('flag','Listos para entregar',db.orders.filter(o=>o.estado=='Terminado').length)}${can('p')?stat('cash','Cobrado hoy',$(hoy))+stat('wallet','Saldo pendiente',$(db.orders.reduce((s,o)=>s+Math.max(sal(o),0),0))):''}</div>
     <h3>Órdenes recientes</h3>${rec.length?rows(rec):empty('Aún no hay órdenes registradas.','orders',can('o')?addBtn('nOrd()','Crear la primera orden'):'')}`;
   },
@@ -333,12 +333,12 @@ function vtbl(){
 
 function nCli(id){
   const c=id?C(id):{};
-  form(id?'Editar cliente':'Nuevo cliente',[{n:'n',l:'Nombre',v:c.n},{n:'t',l:'Teléfono (10 dígitos)',v:c.t},{n:'e',l:'Correo',t:'email',r:false,v:c.e}],r=>{if(id)Object.assign(c,r);else db.clients.push({id:uid(),...r});save();render()});
+  form(id?'Editar cliente':'Nuevo cliente',[{n:'n',l:'Nombre',v:c.n},{n:'t',l:'Teléfono (10 dígitos)',v:c.t},{n:'e',l:'Correo',t:'email',r:false,v:c.e}],r=>{r.t=r.t.replace(/\D/g,'');if(r.t.length!=10){alert('El teléfono debe tener 10 dígitos.');return false}if(id)Object.assign(c,r);else db.clients.push({id:uid(),...r});save();render()});
 }
 function nVeh(id){
   if(!db.clients.length)return alert('Primero registra un cliente.');
   const v=id?Vh(id):{};
-  form(id?'Editar vehículo':'Nuevo vehículo',[{n:'cid',l:'Propietario',o:db.clients.map(c=>[c.id,c.n])},{n:'m',l:'Marca',v:v.m},{n:'mo',l:'Modelo',v:v.mo},{n:'a',l:'Año',t:'number',v:v.a},{n:'pl',l:'Placas',v:v.pl},{n:'vin',l:'VIN',r:false,v:v.vin},{n:'km',l:'Kilometraje',t:'number',v:v.km}],r=>{if(id)Object.assign(v,r);else db.vehicles.push({id:uid(),...r});save();render()});
+  form(id?'Editar vehículo':'Nuevo vehículo',[{n:'cid',l:'Propietario',o:db.clients.map(c=>[c.id,c.n])},{n:'m',l:'Marca',v:v.m},{n:'mo',l:'Modelo',v:v.mo},{n:'a',l:'Año',t:'number',v:v.a},{n:'pl',l:'Placas',v:v.pl},{n:'vin',l:'VIN',r:false,v:v.vin},{n:'km',l:'Kilometraje',t:'number',v:v.km}],r=>{const P=s=>s.replace(/\s/g,'').toUpperCase();if(db.vehicles.some(x=>x.id!=id&&P(x.pl)==P(r.pl))){alert('Ya existe un vehículo con esas placas.');return false}r.pl=P(r.pl);if(id)Object.assign(v,r);else db.vehicles.push({id:uid(),...r});save();render()});
   if(id)dlg.querySelector('[name=cid]').value=v.cid;
 }
 function nOrd(){
@@ -366,12 +366,12 @@ function hist(){
 }
 
 function detalle(){
-  const o=O(),c=C(o.cid),v=Vh(o.vid),idx=ES.indexOf(o.estado),lv=live(o),ed=can('t')&&lv;
+  const o=O(),c=C(o.cid),v=Vh(o.vid),idx=ES.indexOf(o.estado),lv=live(o),lk=o.estado=='Entregado',ed=can('t')&&lv&&!lk;
   const pct=tot(o)>0?Math.min(100,pd(o)/tot(o)*100):0;
   const th=o.tareas.filter(x=>x.s=='h').length,tp=o.tareas.length?th/o.tareas.length*100:0;
   const todoOk=ed&&o.tareas.length&&th==o.tareas.length&&['Recibido','Diagnóstico','Pendiente de autorización','Reparación'].includes(o.estado);
   const tareas=`<h3>Avance del trabajo</h3><div class="card"><div class="pg" style="margin-top:0"><div style="width:${tp}%"></div></div><p class="m">${th} de ${o.tareas.length} tareas hechas</p>${o.tareas.map((t,n)=>`<div class="tk2"><button class="chip t${'peh'.indexOf(t.s)}" ${ed?`onclick="cycT(${n})" title="Clic para cambiar el estado"`:'disabled'}>${TS[t.s]}</button><span style="flex:1;min-width:140px">${t.s=='h'?`<s>${esc(t.t)}</s>`:esc(t.t)}</span>${ed?`<button class="btn sec sm" onclick="editT(${n})">Editar</button><button class="btn red sm" onclick="delT(${n})">${ic('x')}</button>`:''}</div>`).join('')||'<p class="m">Aún no hay tareas. Agrega lo que se está haciendo y lo que se va a hacer.</p>'}${todoOk?`<p class="ok">Todas las tareas están hechas. <button class="btn sm" onclick="setSt('Terminado')">Marcar como Terminado</button></p>`:''}${ed?`<p><button class="btn sec sm" onclick="addT()">${ic('plus')}Agregar tarea</button></p>`:''}</div>`;
-  const items=(k,t)=>`<h3>${t}</h3><div class="tw"><table><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>Subtotal</th><th>Autorización</th></tr>${o[k].map((i,n)=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td class="num">${$(i.p)}</td><td class="num">${$(i.q*i.p)}</td><td>${i.aut?'<span class="ok">Autorizado</span>':`<span class="pend">Pendiente</span> ${can('o')&&lv?`<button class="btn sec sm" onclick="auth('${k}',${n})">Autorizar</button>`:''}`}</td></tr>`).join('')||'<tr><td colspan="5" class="m">Sin registros</td></tr>'}</table></div>${ed?`<button class="btn sec sm" onclick="addIt('${k}')">${ic('plus')}Agregar</button>`:''}`;
+  const items=(k,t)=>`<h3>${t}</h3><div class="tw"><table><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>Subtotal</th><th>Autorización</th></tr>${o[k].map((i,n)=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td class="num">${$(i.p)}</td><td class="num">${$(i.q*i.p)}</td><td>${i.aut?'<span class="ok">Autorizado</span>':`<span class="pend">Pendiente</span> ${can('o')&&lv&&!lk?`<button class="btn sec sm" onclick="auth('${k}',${n})">Autorizar</button>`:''}`}${ed?` <button class="btn sec sm" onclick="editIt('${k}',${n})">Editar</button> <button class="btn red sm" onclick="delIt('${k}',${n})">${ic('x')}</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="m">Sin registros</td></tr>'}</table></div>${ed?`<button class="btn sec sm" onclick="addIt('${k}')">${ic('plus')}Agregar</button>`:''}`;
   const pays=can('p')?`<h3>Pagos</h3><div class="tw"><table><tr><th>Fecha</th><th>Método</th><th>Importe</th><th>Referencia</th><th>Usuario</th><th></th></tr>${o.pays.map((p,n)=>`<tr><td class="num">${fd(p.f)}</td><td>${p.t}</td><td class="num">${p.void?`<s>${$(p.m)}</s> <span class="neg">Cancelado</span>`:$(p.m)}</td><td>${esc(p.r)}</td><td>${esc(p.u)}</td><td>${p.void?'':`<button class="btn sec sm" onclick="tk('p',${n})">Ticket</button> ${can('a')?`<button class="btn red sm" onclick="vp(${n})">Cancelar</button>`:''}`}</td></tr>`).join('')||'<tr><td colspan="6" class="m">Sin pagos</td></tr>'}</table></div>${lv?`<button class="btn sm" onclick="addPay()">${ic('plus')}Registrar pago</button>`:''}`:'';
   const gs=db.cfg.cid?(gon()?`<span class="ok">${ic('cloud')} Google Drive conectado</span>`:`<button class="btn sec sm" onclick="gconn()">${ic('cloud')}Conectar Google Drive</button>`):'<span class="m">Drive sin configurar (Configuración)</span>';
   const fotos=`<h3>Fotografías de avance</h3>${o.fotos.length?`<div class="ph">${o.fotos.map((f,n)=>`<button onclick="verFoto(${n})"><img src="${f.s}" alt="${esc(f.e)}"><span><b>${f.e}</b> ${esc(f.d)}${f.i?'<br><span class="m">En Google Drive</span>':''}</span></button>`).join('')}</div>`:'<p class="m">Sin fotografías todavía.</p>'}<div class="row">${ed?`<button class="btn sec sm" onclick="addFoto()">${ic('cam')}Agregar foto</button>`:''}${gs}${can('a')&&o.fotos.length?`<button class="btn red sm" onclick="limpiaFotos()">${ic('x')}Borrar todas las fotos</button>`:''}</div>`;
@@ -380,6 +380,7 @@ function detalle(){
   <button class="btn sec sm" onclick="openV='${v.id}';openId=null;render()">${ic('clock')}Historial</button>
   ${can('o')&&lv?`<button class="btn sec sm" onclick="waOrd()">${ic('chat')}WhatsApp</button>`:''}
   <button class="btn sec sm" onclick="tk('r')">${ic('print')}Recepción</button>
+  ${can('o')?`<button class="btn sec sm" onclick="tk('c')">${ic('print')}Cotización</button>`:''}
   ${can('p')?`<button class="btn sm" onclick="tk('p')">${ic('print')}Comprobante de pago</button>`:''}
   ${o.ent?`<button class="btn sec sm" onclick="tk('e')">${ic('print')}Acta de entrega</button>`:''}
   ${can('a')&&lv?`<button class="btn red sm" onclick="cancelO()">${ic('x')}Cancelar orden</button>`:''}</div></div>
@@ -394,7 +395,7 @@ function detalle(){
    ${o.ent?`<div><small>Entrega</small>${esc(o.ent.q)} · ${o.ent.c}<br><span class="m">${fd(o.ent.f)}</span></div>`:''}</div></div>
   ${can('p')?`<div class="card sum"><span class="m">Saldo pendiente</span><div class="big ${sal(o)>0?'neg':'ok'}">${$(sal(o))}</div><div class="pg"><div style="width:${pct}%"></div></div><p><span class="m">Subtotal</span><b class="num">${$(sub(o))}</b></p>${o.disc?`<p><span class="m">Descuento</span><b class="num">-${$(o.disc)}</b></p>`:''}<p><span class="m">Total autorizado</span><b class="num">${$(tot(o))}</b></p><p><span class="m">Pagado</span><b class="num">${$(pd(o))}</b></p>${can('a')&&lv?`<button class="btn sec sm" onclick="descto()">${ic('percent')}Descuento</button>`:''}</div>`:''}</div>
   ${lv?`<div class="card steps">${ES.map((e,i)=>`<button class="st ${i<idx?'done':''} ${i==idx?'cur':''}" onclick="setSt('${e}')"><i>${i<idx?ic('check'):i+1}</i><span>${e}</span></button>`).join('')}</div>`:`<div class="card" style="margin-top:16px"><b class="neg">Orden cancelada</b><br>${esc(o.canc?.r)} <span class="m">· ${esc(o.canc?.u)} · ${o.canc?fd(o.canc.f):''}</span></div>`}
-  ${o.estado=='Entregado'?'<p class="m">Vehículo entregado: ya no aparece en el tablero. Puedes borrar las fotos de avance si ya no las necesitas.</p>':''}
+  ${o.estado=='Entregado'?'<p class="m">Vehículo entregado: ya no aparece en el tablero y la orden quedó bloqueada. Puedes borrar las fotos de avance si ya no las necesitas.</p>':''}
   ${tareas}${items('jobs','Trabajos y mano de obra')}${items('parts','Piezas')}${fotos}${pays}`;
 }
 
@@ -407,6 +408,21 @@ function addIt(k){
   });
 }
 function auth(k,n){const o=O(),i=o[k][n];i.aut=true;log('Cargo autorizado',`${o.folio}: ${i.d} (${$(i.q*i.p)})`);render()}
+function editIt(k,n){
+  const o=O(),i=o[k][n];
+  form('Editar cargo',[{n:'d',l:'Descripción',v:i.d},{n:'q',l:'Cantidad',t:'number',v:i.q},{n:'p',l:'Precio unitario',t:'number',v:i.p}],r=>{
+    if(+r.q<=0){alert('La cantidad debe ser mayor a 0.');return false}
+    const old={...i};Object.assign(i,{d:r.d,q:+r.q,p:+r.p});
+    if(tot(o)<pd(o)){Object.assign(i,old);alert('El cambio dejaría el total por debajo de lo ya pagado.');return false}
+    log('Cargo editado',`${o.folio}: ${old.d} ${$(old.q*old.p)} → ${$(i.q*i.p)}`);render();
+  });
+}
+function delIt(k,n){
+  const o=O(),i=o[k][n];if(!confirm('¿Quitar este cargo?'))return;
+  o[k].splice(n,1);
+  if(tot(o)<pd(o)){o[k].splice(n,0,i);return alert('Quitarlo dejaría el total por debajo de lo ya pagado. Cancela primero un pago.')}
+  log('Cargo eliminado',`${o.folio}: ${i.d} (${$(i.q*i.p)})`);render();
+}
 
 const EST=[['p','Por hacer'],['e','En proceso'],['h','Hecho']];
 function addT(){const o=O();form('Nueva tarea',[{n:'t',l:'¿Qué se está haciendo o se va a hacer?'},{n:'s',l:'Estado',o:EST}],r=>{o.tareas.push({id:uid(),t:r.t,s:r.s,u:me.user});save();render()})}
@@ -566,11 +582,17 @@ function editCfg(){
 function tk(mode,n){
   const o=O(),c=C(o.cid),v=Vh(o.vid),cf=db.cfg;
   const rows=a=>a.filter(i=>i.aut).map(i=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td>${$(i.q*i.p)}</td></tr>`).join('')||'<tr><td colspan="3">—</td></tr>';
-  const T={r:'Comprobante de recepción',p:'Comprobante de pago',e:'Acta de entrega del vehículo'}[mode];
+  const T={c:'Cotización / presupuesto',r:'Comprobante de recepción',p:'Comprobante de pago',e:'Acta de entrega del vehículo'}[mode];
   let h=`<div style="display:flex;gap:12px;align-items:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">${cf.l?`<img src="${cf.l}" style="max-height:60px" alt="">`:''}<div><div style="font-size:22px;font-weight:700">${esc(cf.n)}</div><small>${esc(cf.a)}${cf.t?' · Tel. '+esc(cf.t):''}</small></div></div><p><b>${T}</b><br>Folio ${o.folio} · ${new Date().toLocaleDateString('es-MX')}</p><p>Cliente: ${esc(c.n)}${can('c')?' · '+esc(c.t):''}<br>Vehículo: ${esc(v.m)} ${esc(v.mo)} ${esc(v.a)} · Placas ${esc(v.pl)}<br>Falla reportada: ${esc(o.falla)}</p>`;
   if(mode=='p'){
     const ok=o.pays.filter(p=>!p.void),cur=n!=null?o.pays[n]:ok[ok.length-1];
     h+=`<b>Trabajos y mano de obra</b><table><tr><th>Concepto</th><th>Cant.</th><th>Importe</th></tr>${rows(o.jobs)}</table><br><b>Piezas</b><table><tr><th>Concepto</th><th>Cant.</th><th>Importe</th></tr>${rows(o.parts)}</table><p>Subtotal: ${$(sub(o))}<br>${o.disc?`Descuento: -${$(o.disc)}<br>`:''}Total: <b>${$(tot(o))}</b><br>Pago actual: <b>${cur?$(cur.m)+' ('+cur.t+')':'—'}</b><br>Pagos acumulados: <b>${$(pd(o))}</b><br>Saldo restante: <b>${$(sal(o))}</b></p>`;
+  }
+  if(mode=='c'){
+    const L=a=>a.map(i=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td>${$(i.q*i.p)}</td><td>${i.aut?'Autorizado':'Pendiente'}</td></tr>`).join('')||'<tr><td colspan="4">—</td></tr>';
+    const H='<tr><th>Concepto</th><th>Cant.</th><th>Importe</th><th>Estado</th></tr>';
+    const t=[...o.jobs,...o.parts].reduce((s,i)=>s+i.q*i.p,0);
+    h+=`<b>Trabajos y mano de obra</b><table>${H}${L(o.jobs)}</table><br><b>Piezas</b><table>${H}${L(o.parts)}</table><p>Total estimado: <b>${$(t)}</b><br>Esta cotización no es comprobante de pago.</p><div style="margin-top:60px;width:50%;border-top:1px solid #000;text-align:center;padding-top:4px">Firma de autorización del cliente</div>`;
   }
   if(mode=='e'&&o.ent){
     h+=`<p>Entregado a: <b>${esc(o.ent.q)}</b><br>Fecha: ${fd(o.ent.f)}<br>Conformidad: <b>${o.ent.c}</b>${o.ent.n?'<br>Observaciones: '+esc(o.ent.n):''}<br>Saldo pendiente al entregar: <b>${$(o.ent.s)}</b></p><div style="display:flex;gap:40px;margin-top:60px"><div style="flex:1;border-top:1px solid #000;text-align:center;padding-top:4px">Firma de quien recibe</div><div style="flex:1;border-top:1px solid #000;text-align:center;padding-top:4px">Por el taller</div></div>`;
@@ -579,7 +601,7 @@ function tk(mode,n){
   document.getElementById('tk').innerHTML=h;window.print();
 }
 
-function bk(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='respaldo-taller.json';a.click()}
+function bk(){db.cfg.bk=Date.now();save();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='respaldo-taller.json';a.click()}
 function rs(e){
   const f=e.target.files[0];if(!f)return;
   f.text().then(t=>{try{
