@@ -139,7 +139,23 @@ s{color:var(--m)}
 <script>
 let db;try{db=JSON.parse(localStorage.getItem('taller'))}catch(e){}
 db=db||{users:[{user:'admin',pw:'admin123',rol:'admin'},{user:'cajero',pw:'caja123',rol:'cajero'},{user:'mecanico',pw:'meca123',rol:'mecanico'}],clients:[],vehicles:[],orders:[],audit:[],seq:0};
-function norm(){db.cfg=db.cfg||{n:'Taller de Autos',a:'',t:'',l:'',f:'Gracias por su preferencia'};db.orders.forEach(o=>{o.disc=o.disc||0;o.fotos=o.fotos||[];o.tareas=o.tareas||[]});document.title=db.cfg.n}
+/* Normaliza cualquier base de datos (local o restaurada): garantiza listas y campos */
+function norm(){
+  const A=x=>Array.isArray(x)?x:[];
+  db.users=A(db.users);
+  db.clients=A(db.clients||db.clientes);
+  db.vehicles=A(db.vehicles||db.vehiculos);
+  db.orders=A(db.orders||db.ordenes);
+  db.audit=A(db.audit||db.bitacora);
+  delete db.clientes;delete db.vehiculos;delete db.ordenes;delete db.bitacora;
+  db.cfg=db.cfg||{};
+  const d={n:'Taller de Autos',a:'',t:'',l:'',f:'Gracias por su preferencia'};
+  Object.keys(d).forEach(k=>{if(db.cfg[k]==null)db.cfg[k]=d[k]});
+  db.orders.forEach(o=>{o.disc=o.disc||0;o.fotos=A(o.fotos);o.tareas=A(o.tareas);o.jobs=A(o.jobs);o.parts=A(o.parts);o.pays=A(o.pays)});
+  const mx=db.orders.reduce((m,o)=>Math.max(m,parseInt(String(o.folio||'').replace(/\D/g,''))||0),0);
+  db.seq=Math.max(+db.seq||0,mx);
+  document.title=db.cfg.n;
+}
 norm();
 let me=db.users.find(u=>u.user==sessionStorage.getItem('tses')&&u.on!==false)||null,view='panel',openId=null,openV=null,q='';
 let gt=null,gx=0;
@@ -152,7 +168,7 @@ const fd=s=>new Date(s).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'sho
 const today=()=>new Date().toLocaleDateString('en-CA');
 const day=s=>new Date(s).toLocaleDateString('en-CA');
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const log=(a,d)=>{db.audit.push({t:new Date().toISOString(),u:me.user,a,d});save()};
+const log=(a,d)=>{db.audit.push({t:new Date().toISOString(),u:me?me.user:'sistema',a,d});save()};
 const ES=['Recibido','Diagnóstico','Pendiente de autorización','Reparación','Terminado','Entregado'];
 const P={admin:'cotpa',cajero:'cotp',mecanico:'t'};
 const can=p=>me&&P[me.rol].includes(p);
@@ -276,7 +292,7 @@ function render(){
   if(can('c'))tabs.push(['clientes','Clientes','users'],['vehiculos','Vehículos','car']);
   if(can('p'))tabs.push(['reportes','Reportes','chart']);
   if(can('a'))tabs.push(['bitacora','Bitácora','log'],['usuarios','Usuarios','shield'],['config','Configuración','gear']);
-  app.innerHTML=`<div class="shell"><aside><div class="brand">${mark()}<span>${esc(db.cfg.n)}</span></div>${tabs.map(t=>`<button class="${view==t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}${t[1]}</button>`).join('')}<div class="sp"></div>${can('a')?`<button onclick="bk()">${ic('down')}Respaldar</button><button onclick="rf.click()">${ic('up')}Restaurar</button><input id="rf" type="file" accept=".json" hidden onchange="rs(event)">`:''}<button onclick="cpw(me.user)">${ic('key')}Mi contraseña</button><div class="who"><div class="av">${esc(me.user[0].toUpperCase())}</div><div>${esc(me.user)}<small>${me.rol}</small></div></div><button onclick="sessionStorage.removeItem('tses');me=null;openId=null;openV=null;render()">${ic('out')}Salir</button></aside><main>${openV?hist():openId?detalle():V[view]()}</main></div>`;
+  app.innerHTML=`<div class="shell"><aside><div class="brand">${mark()}<span>${esc(db.cfg.n)}</span></div>${tabs.map(t=>`<button class="${view==t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}${t[1]}</button>`).join('')}<div class="sp"></div>${can('a')?`<button onclick="bk()">${ic('down')}Respaldar</button><button onclick="rf.click()">${ic('up')}Restaurar</button><input id="rf" type="file" accept=".json,application/json" hidden onchange="rs(event)">`:''}<button onclick="cpw(me.user)">${ic('key')}Mi contraseña</button><div class="who"><div class="av">${esc(me.user[0].toUpperCase())}</div><div>${esc(me.user)}<small>${me.rol}</small></div></div><button onclick="sessionStorage.removeItem('tses');me=null;openId=null;openV=null;render()">${ic('out')}Salir</button></aside><main>${openV?hist():openId?detalle():V[view]()}</main></div>`;
 }
 
 const V={
@@ -321,12 +337,12 @@ function otbl(){
   return r.length?rows(r):empty('No hay órdenes que mostrar.','orders',!q&&can('o')?addBtn('nOrd()','Nueva orden'):'');
 }
 function ctbl(){
-  const r=db.clients.filter(c=>has(c.n+c.t));
+  const r=db.clients.filter(c=>has(String(c.n||'')+String(c.t||'')));
   if(!r.length)return empty('No hay clientes que mostrar.','users',!q?addBtn('nCli()','Registrar cliente'):'');
   return `<div class="tw"><table><tr><th>Nombre</th><th>Teléfono</th><th>Correo</th><th>Saldo pendiente</th><th></th></tr>${r.map(c=>{const d=db.orders.filter(o=>o.cid==c.id).reduce((s,o)=>s+Math.max(sal(o),0),0);return `<tr><td><b>${esc(c.n)}</b></td><td>${esc(c.t)}</td><td>${esc(c.e)}</td><td class="num ${d>0?'neg':''}">${$(d)}</td><td><button class="btn sec sm" onclick="nCli('${c.id}')">Editar</button></td></tr>`}).join('')}</table></div>`;
 }
 function vtbl(){
-  const r=db.vehicles.filter(v=>has(v.pl+v.m+v.mo+C(v.cid).n));
+  const r=db.vehicles.filter(v=>has(String(v.pl||'')+String(v.m||'')+String(v.mo||'')+String(C(v.cid).n||'')));
   if(!r.length)return empty('No hay vehículos que mostrar.','car',!q?addBtn('nVeh()','Registrar vehículo'):'');
   return `<div class="tw"><table><tr><th>Placas</th><th>Vehículo</th><th>Año</th><th>Km</th><th>Propietario</th><th></th></tr>${r.map(v=>`<tr><td class="folio">${esc(v.pl)}</td><td>${esc(v.m)} ${esc(v.mo)}</td><td>${esc(v.a)}</td><td class="num">${esc(v.km)}</td><td>${esc(C(v.cid).n)}</td><td><button class="btn sec sm" onclick="openV='${v.id}';render()">Historial</button> <button class="btn sec sm" onclick="nVeh('${v.id}')">Editar</button></td></tr>`).join('')}</table></div>`;
 }
@@ -602,14 +618,35 @@ function tk(mode,n){
 }
 
 function bk(){db.cfg.bk=Date.now();save();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='respaldo-taller.json';a.click()}
+
+/* Restaurar: valida, muestra qué trae el archivo, y no pierde los datos actuales si algo falla */
 function rs(e){
-  const f=e.target.files[0];if(!f)return;
-  f.text().then(t=>{try{
-    const d=JSON.parse(t);if(!d.orders||!d.users)throw 0;
-    if(!confirm('Esto reemplazará los datos actuales. ¿Continuar?'))return;
-    db=d;norm();me=db.users.find(u=>u.user==me.user&&u.on!==false)||null;
-    if(me)log('Respaldo restaurado','');save();openId=null;openV=null;render();
-  }catch(x){alert('El archivo no es un respaldo válido.')}});
+  const inp=e.target,f=inp.files[0];if(!f)return;
+  f.text().then(t=>{
+    let d;
+    try{d=JSON.parse(t)}catch(x){inp.value='';return alert('El archivo no es un JSON válido: '+x.message)}
+    if(!d||typeof d!=='object'||Array.isArray(d)||!Array.isArray(d.users)||!(Array.isArray(d.orders)||Array.isArray(d.ordenes))){
+      inp.value='';return alert('El archivo no parece un respaldo del taller (faltan "users" u "orders").');
+    }
+    const n=k=>(Array.isArray(d[k])?d[k]:[]).length;
+    const nc=n('clients')||n('clientes'),nv=n('vehicles')||n('vehiculos'),no=n('orders')||n('ordenes');
+    const msg=`El respaldo contiene:\n• ${nc} cliente(s)\n• ${nv} vehículo(s)\n• ${no} orden(es)\n\nEsto reemplazará los datos actuales. ¿Continuar?`;
+    if(!confirm(msg)){inp.value='';return}
+    const prev=JSON.stringify(db),prevMe=me;
+    try{
+      db=d;norm();
+      if(!save()){db=JSON.parse(prev);norm();me=prevMe;inp.value='';return}
+      me=db.users.find(u=>prevMe&&u.user==prevMe.user&&u.on!==false)||null;
+      if(me)log('Respaldo restaurado',`${db.clients.length} clientes, ${db.vehicles.length} vehículos, ${db.orders.length} órdenes`);
+      else sessionStorage.removeItem('tses');
+      view=me&&can('c')?'clientes':'panel';openId=null;openV=null;q='';
+      render();
+      toast(`Restaurado: ${db.clients.length} cliente(s), ${db.vehicles.length} vehículo(s), ${db.orders.length} orden(es)`,5000);
+    }catch(x){
+      db=JSON.parse(prev);norm();me=prevMe;
+      alert('No se pudo restaurar: '+x.message);render();
+    }
+  });
 }
 
 render();
