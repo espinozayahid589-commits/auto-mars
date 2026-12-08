@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function profile() {
+      return get(/databases/$(database)/documents/amUsers/$(request.auth.uid)).data;
+    }
+    function roleIn(roles) {
+      return request.auth != null && profile().on == true && profile().rol in roles;
+    }
+    function staff() { return roleIn(['admin', 'cajero', 'mecanico']); }
+    function office() { return roleIn(['admin', 'cajero']); }
+    function admin() { return roleIn(['admin']); }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+    function versionPath() {
+      return /databases/$(database)/documents/amMeta/version;
+    }
+    function nextVersion() {
+      return getAfter(versionPath()).data.number ==
+        (exists(versionPath()) ? get(versionPath()).data.number + 1 : 1);
+    }
+
+    match /amUsers/{uid} {
+      allow get: if request.auth != null && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      // Firebase Console provisions profiles. The administrator can toggle existing users.
+      allow update: if admin() && uid != request.auth.uid && nextVersion()
+        && changedOnly(['on']) && request.resource.data.on is bool;
+    }
+    match /amMeta/version {
+      allow get: if request.auth != null;
+      allow create: if staff() && request.resource.data.keys().hasOnly(['number'])
+        && request.resource.data.number == 1;
+      allow update: if staff() && changedOnly(['number'])
+        && request.resource.data.number == resource.data.number + 1;
+    }
+    match /amMeta/config {
+      allow get: if staff();
+      allow create: if admin() && nextVersion();
+      allow update: if nextVersion() && (admin() || (staff() && changedOnly(['df'])));
+    }
+    match /amMeta/folio {
+      allow get: if staff();
+      allow create, update: if office() && nextVersion()
+        && request.resource.data.keys().hasOnly(['seq'])
+        && request.resource.data.seq is int && request.resource.data.seq >= 0;
+    }
+    match /amClients/{id} {
+      allow read: if staff();
+      allow create, update: if office() && nextVersion()
+        && request.resource.data.keys().hasOnly(['n'])
+        && request.resource.data.n is string;
+      allow delete: if admin() && nextVersion();
+    }
+    match /amContacts/{id} {
+      allow read: if office();
+      allow create, update: if office() && nextVersion()
+        && request.resource.data.keys().hasOnly(['t', 'e']);
+      allow delete: if admin() && nextVersion();
+    }
+    match /amVehicles/{id} {
+      allow read: if staff();
+      allow create, update: if office() && nextVersion();
+      allow delete: if admin() && nextVersion();
+    }
+    match /amOrders/{id} {
+      function validOrder() {
+        return request.resource.data.keys().hasOnly([
+          'folio', 'cid', 'vid', 'falla', 'diag', 'estado', 'resp', 'fecha',
+          'jobs', 'parts', 'fotos', 'tareas', 'df', 'canc'
+        ]) && request.resource.data.estado in [
+          'Recibido', 'Diagnóstico', 'Pendiente de autorización', 'Reparación',
+          'Terminado', 'Entregado', 'Cancelada'
+        ];
+      }
+      allow read: if staff();
+      allow create: if nextVersion() && validOrder()
+        && (admin() || (office() && request.resource.data.estado == 'Recibido'));
+      allow update: if nextVersion() && validOrder() && (
+        admin() ||
+        (office() && changedOnly(['falla', 'diag', 'resp', 'estado', 'jobs', 'parts', 'fotos', 'tareas', 'df'])
+          && request.resource.data.estado != 'Cancelada' && resource.data.estado != 'Cancelada') ||
+        (staff() && changedOnly(['falla', 'diag', 'resp', 'estado', 'fotos', 'tareas', 'df'])
+          && resource.data.estado != 'Cancelada'
+          && (request.resource.data.estado == resource.data.estado ||
+              (resource.data.estado != 'Entregado' && request.resource.data.estado in [
+                'Recibido', 'Diagnóstico', 'Pendiente de autorización', 'Reparación', 'Terminado'
+              ])))
+      );
+      allow delete: if admin() && nextVersion();
+    }
+    match /amPayments/{id} {
+      allow read: if office();
+      allow create: if nextVersion() && request.resource.data.keys().hasOnly(['pays', 'disc', 'ent'])
+        && (admin() || (office() && request.resource.data.disc == 0));
+      allow update: if nextVersion() && (admin() || (office() && changedOnly(['pays', 'ent'])));
+      allow delete: if admin() && nextVersion();
+    }
+    match /amPhotos/{id} {
+      allow read: if staff();
+      allow create, update: if staff() && nextVersion();
+      allow delete: if staff() && nextVersion();
+    }
+    match /amAudit/{id} {
+      allow read: if admin();
+      allow create: if staff() && nextVersion()
+        && request.resource.data.keys().hasOnly(['t', 'u', 'a', 'd'])
+        && (admin() || request.resource.data.u == profile().user);
+    }
+  }
+}
