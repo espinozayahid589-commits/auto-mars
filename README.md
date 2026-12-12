@@ -2,7 +2,7 @@
 
 ## Proyecto del equipo
 
-1. En [Firebase Console](https://console.firebase.google.com/), crea el proyecto **Auto Mars** desde una cuenta administrada por el equipo. Registra una app **Web** y copia el objeto `firebaseConfig` en `firebase-config.js` donde dice `null`. Ese objeto es la configuración del cliente web.
+1. El proyecto **Auto Mars** y su app web ya están registrados en [Firebase Console](https://console.firebase.google.com/project/auto-mars/overview). La configuración del cliente web está incorporada en `firebase-config.js`.
 2. En **Authentication → Sign-in method**, habilita **Correo electrónico/contraseña**.
 3. En **Firestore Database**, crea la base predeterminada en **modo de producción**. Publica el contenido de `firestore.rules` en la pestaña **Reglas**, o ejecuta `firebase deploy --only firestore:rules --project ID_DEL_PROYECTO` con Firebase CLI.
 4. En **Authentication → Users**, crea la primera cuenta y copia su **UID**. En Firestore, crea un documento en la colección `amUsers` cuyo ID sea ese UID. Agrega los campos `user` (string con el nombre mostrado), `rol` (string con valor `admin`) y `on` (booleano `true`). Para las demás cuentas repite el proceso con `admin`, `cajero` o `mecanico`.
