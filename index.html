@@ -137,8 +137,10 @@ s{color:var(--m)}
 <dialog id="dlg"></dialog>
 <div id="tk"></div>
 <script>
-let db;try{db=JSON.parse(localStorage.getItem('taller'))}catch(e){}
-db=db||{users:[{user:'admin',pw:'admin123',rol:'admin'},{user:'cajero',pw:'caja123',rol:'cajero'},{user:'mecanico',pw:'meca123',rol:'mecanico'}],clients:[],vehicles:[],orders:[],audit:[],seq:0};
+const emptyDb=()=>({users:[],clients:[],vehicles:[],orders:[],audit:[],seq:0});
+let db=emptyDb(),me=null,view='panel',openId=null,openV=null,q='';
+let backend=null,encodeDocuments,stored=new Map(),activeUser=null;
+let loading=true,loadingError='',saving=false,pendingSave=null,session=0;
 /* Normaliza cualquier base de datos (local o restaurada): garantiza listas y campos */
 function norm(){
   const A=x=>Array.isArray(x)?x:[];
@@ -157,18 +159,74 @@ function norm(){
   document.title=db.cfg.n;
 }
 norm();
-let me=db.users.find(u=>u.user==sessionStorage.getItem('tses')&&u.on!==false)||null,view='panel',openId=null,openV=null,q='';
 let gt=null,gx=0;
 const rep={k:'hoy',d:''};
 const TS={p:'Por hacer',e:'En proceso',h:'Hecho'};
-const save=()=>{try{localStorage.setItem('taller',JSON.stringify(db));return true}catch(e){alert('No hay espacio en este navegador. Descarga un respaldo, conecta Google Drive para las fotos o borra fotos antiguas.');return false}};
+function save(){
+  if(pendingSave)return pendingSave;
+  if(!me||!backend)return Promise.resolve(false);
+  const currentSession=session;
+  const currentRole=me.rol;
+  const before=stored;
+  saving=true;
+  document.getElementById('app').inert=true;
+  pendingSave=Promise.resolve().then(async()=>{
+    try{
+      if(currentSession!==session)return false;
+      const next=encodeDocuments(structuredClone(db),currentRole);
+      await backend.save(before,next);
+      if(currentSession!==session)return false;
+      stored=next;
+      return true;
+    }catch(error){
+      if(currentSession!==session)return false;
+      console.error(error);
+      alert(error.code ? 'Firebase rechazó el guardado. Se recargarán los datos guardados.' : error.message);
+      await refreshSession(activeUser);
+      return false;
+    }finally{
+      saving=false;
+      pendingSave=null;
+      render();
+    }
+  });
+  return pendingSave;
+}
+
+async function refreshSession(user){
+  const currentSession=++session;
+  activeUser=user;
+  me=null;
+  db=emptyDb();
+  gt=null;
+  view='panel';openId=null;openV=null;q='';
+  if(dlg.open)dlg.close();
+  loading=Boolean(user);loadingError='';
+  norm();render();
+  if(!user)return;
+  try{
+    const result=await backend.load(user);
+    if(currentSession!==session)return;
+    db=result.data;
+    me=result.profile;
+    norm();
+    stored=encodeDocuments(structuredClone(db),me.rol);
+  }catch(error){
+    if(currentSession!==session)return;
+    console.error(error);
+    db=emptyDb();me=null;norm();
+    loadingError=error.code?'No se pudieron cargar los datos. Revisa la conexión y las reglas de Firestore.':error.message;
+  }finally{
+    if(currentSession===session){loading=false;render()}
+  }
+}
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $=n=>'$'+(n||0).toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fd=s=>new Date(s).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'});
 const today=()=>new Date().toLocaleDateString('en-CA');
 const day=s=>new Date(s).toLocaleDateString('en-CA');
-const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
-const log=(a,d)=>{db.audit.push({t:new Date().toISOString(),u:me?me.user:'sistema',a,d});save()};
+const uid=()=>crypto.randomUUID();
+const log=(a,d)=>{db.audit.push({id:uid(),t:new Date().toISOString(),u:me?me.user:'sistema',a,d});save()};
 const ES=['Recibido','Diagnóstico','Pendiente de autorización','Reparación','Terminado','Entregado'];
 const P={admin:'cotpa',cajero:'cotp',mecanico:'t'};
 const can=p=>me&&P[me.rol].includes(p);
@@ -213,7 +271,8 @@ const IC={
  edit:'<path d="M4 20h4L19 9l-4-4L4 16z"/>'
 };
 const ic=n=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
-const bd=e=>`<span class="bd e${e=='Cancelada'?6:ES.indexOf(e)}">${e}</span>`;
+const safeImage=s=>/^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(s)?s:'';
+const bd=e=>`<span class="bd e${e=='Cancelada'?6:ES.indexOf(e)}">${esc(e)}</span>`;
 const mark=()=>`<div class="mark">${db.cfg.l?`<img src="${db.cfg.l}" alt="">`:ic('gear')}</div>`;
 const empty=(t,ico,btn)=>`<div class="card empty">${ic(ico)}<p>${t}</p>${btn||''}</div>`;
 const has=s=>s.toLowerCase().includes(q.toLowerCase());
@@ -254,10 +313,10 @@ async function gfolder(name,parent){
 }
 async function ofolder(o){
   if(o.df)return o.df;
-  const root=db.cfg.df||(db.cfg.df=await gfolder('Taller de Autos'));
+  const root=await gfolder('Taller de Autos');
   const v=Vh(o.vid);
   o.df=await gfolder(`${o.folio} ${v.m||''} ${v.mo||''} ${v.pl||''}`.trim(),root);
-  save();return o.df;
+  return o.df;
 }
 async function gup(blob,name,parent){
   const f=new FormData();
@@ -274,25 +333,38 @@ function form(title,fields,cb){
   dlg.showModal();
 }
 
-function login(e){
-  e.preventDefault();const f=new FormData(e.target);
-  const u=db.users.find(x=>x.user==f.get('u')&&x.pw==f.get('p'));
-  if(!u)return alert('Usuario o contraseña incorrectos.');
-  if(u.on===false)return alert('Este usuario está desactivado.');
-  me=u;sessionStorage.setItem('tses',u.user);view='panel';log('Inicio de sesión','');render();
+async function login(e){
+  e.preventDefault();
+  const fields=new FormData(e.target),button=e.target.querySelector('button');
+  button.disabled=true;
+  try{
+    await backend.login(fields.get('u').trim(),fields.get('p'));
+  }catch(error){
+    console.error(error);
+    alert('No se pudo iniciar sesión. Revisa tu correo, contraseña y conexión.');
+  }finally{button.disabled=false}
+}
+async function logout(){
+  if(!saving)await backend.logout();
 }
 
 function render(){
   const app=document.getElementById('app');
+  app.inert=saving;
+  if(loading||loadingError||!backend){
+    const message=loading?'Cargando Auto Mars…':loadingError||'Falta registrar la app web en Firebase y actualizar firebase-config.js.';
+    app.innerHTML=`<section class="formside"><div class="card"><h2>Auto Mars</h2><p>${esc(message)}</p>${activeUser&&!loading?'<button class="btn" onclick="refreshSession(activeUser)">Reintentar</button> <button class="btn sec" onclick="logout()">Salir</button>':''}</div></section>`;
+    return;
+  }
   if(!me){
-    app.innerHTML=`<div class="auth"><section class="hero">${mark()}<h1>${esc(db.cfg.n)}</h1><p>Órdenes, cobros y saldos de tu taller en un solo lugar.</p><ul><li>${ic('check')}Tablero con el avance de cada vehículo</li><li>${ic('check')}Fotos de avance guardadas en Google Drive</li><li>${ic('check')}Abonos y saldo pendiente siempre al día</li></ul></section><section class="formside"><form class="card" onsubmit="login(event)"><h2>Iniciar sesión</h2><label>Usuario<input name="u" required autofocus></label><label>Contraseña<input name="p" type="password" required></label><button class="btn" style="width:100%;justify-content:center">Entrar</button></form></section></div>`;
+    app.innerHTML=`<div class="auth"><section class="hero">${mark()}<h1>${esc(db.cfg.n)}</h1><p>Órdenes, cobros y saldos de tu taller en un solo lugar.</p><ul><li>${ic('check')}Tablero con el avance de cada vehículo</li><li>${ic('check')}Fotos de avance de cada orden</li><li>${ic('check')}Abonos y saldo pendiente siempre al día</li></ul></section><section class="formside"><form class="card" onsubmit="login(event)"><h2>Iniciar sesión</h2><label>Correo<input name="u" type="email" autocomplete="username" required autofocus></label><label>Contraseña<input name="p" type="password" autocomplete="current-password" required></label><button class="btn" style="width:100%;justify-content:center">Entrar</button></form></section></div>`;
     return;
   }
   const tabs=[['panel','Panel','panel'],['tablero','Tablero','board'],['ordenes','Órdenes','orders']];
   if(can('c'))tabs.push(['clientes','Clientes','users'],['vehiculos','Vehículos','car']);
   if(can('p'))tabs.push(['reportes','Reportes','chart']);
   if(can('a'))tabs.push(['bitacora','Bitácora','log'],['usuarios','Usuarios','shield'],['config','Configuración','gear']);
-  app.innerHTML=`<div class="shell"><aside><div class="brand">${mark()}<span>${esc(db.cfg.n)}</span></div>${tabs.map(t=>`<button class="${view==t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}${t[1]}</button>`).join('')}<div class="sp"></div>${can('a')?`<button onclick="bk()">${ic('down')}Respaldar</button><button onclick="rf.click()">${ic('up')}Restaurar</button><input id="rf" type="file" accept=".json,application/json" hidden onchange="rs(event)">`:''}<button onclick="cpw(me.user)">${ic('key')}Mi contraseña</button><div class="who"><div class="av">${esc(me.user[0].toUpperCase())}</div><div>${esc(me.user)}<small>${me.rol}</small></div></div><button onclick="sessionStorage.removeItem('tses');me=null;openId=null;openV=null;render()">${ic('out')}Salir</button></aside><main>${openV?hist():openId?detalle():V[view]()}</main></div>`;
+  app.innerHTML=`<div class="shell"><aside><div class="brand">${mark()}<span>${esc(db.cfg.n)}</span></div>${tabs.map(t=>`<button class="${view==t[0]?'on':''}" onclick="go('${t[0]}')">${ic(t[2])}${t[1]}</button>`).join('')}<div class="sp"></div>${can('a')?`<button onclick="bk()">${ic('down')}Respaldar</button><button onclick="rf.click()">${ic('up')}Restaurar</button><input id="rf" type="file" accept=".json,application/json" hidden onchange="rs(event)">`:''}<button onclick="refreshSession(activeUser)">${ic('cloud')}Actualizar registros</button><button onclick="cpw()">${ic('key')}Mi contraseña</button><div class="who"><div class="av">${esc(me.user.charAt(0).toUpperCase())}</div><div>${esc(me.user)}<small>${esc(me.rol)}</small></div></div><button onclick="logout()">${ic('out')}Salir</button></aside><main>${openV?hist():openId?detalle():V[view]()}</main></div>`;
 }
 
 const V={
@@ -313,10 +385,10 @@ const V={
   vehiculos(){return head('Vehículos','Unidades registradas por propietario',addBtn('nVeh()','Nuevo vehículo'))+`<div class="bar">${sbox('vtbl','Buscar por placas, marca o propietario')}</div><div id="lst">${vtbl()}</div>`},
   reportes(){return repo()},
   bitacora(){return head('Bitácora','Movimientos sensibles registrados en el sistema')+(db.audit.length?`<div class="tw"><table><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr>${[...db.audit].reverse().map(a=>`<tr><td class="num">${fd(a.t)}</td><td>${esc(a.u)}</td><td><b>${esc(a.a)}</b></td><td>${esc(a.d)}</td></tr>`).join('')}</table></div>`:empty('Sin movimientos todavía.','log'))},
-  usuarios(){return head('Usuarios','Accesos y roles del sistema',addBtn('nUser()','Nuevo usuario'))+`<div class="tw"><table><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th></th></tr>${db.users.map(u=>`<tr><td><b>${esc(u.user)}</b></td><td>${u.rol}</td><td>${u.on===false?'<span class="neg">Desactivado</span>':'<span class="ok">Activo</span>'}</td><td><button class="btn sec sm" onclick="cpw('${u.user}')">Cambiar contraseña</button> ${u.user==me.user?'':`<button class="btn sec sm" onclick="togU('${u.user}')">${u.on===false?'Activar':'Desactivar'}</button>`}</td></tr>`).join('')}</table></div>`},
+  usuarios(){return head('Usuarios','Crea las cuentas y asigna sus roles desde Firebase Console.')+`<div class="tw"><table><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th></th></tr>${db.users.map(u=>`<tr><td><b>${esc(u.user)}</b></td><td>${esc(u.rol)}</td><td>${u.on===false?'<span class="neg">Desactivado</span>':'<span class="ok">Activo</span>'}</td><td>${u.id===me.id?'':`<button class="btn sec sm" onclick="togU('${u.id}')">${u.on===false?'Activar':'Desactivar'}</button>`}</td></tr>`).join('')}</table></div>`},
   config(){
     const c=db.cfg,v=t=>t?esc(t):'<span class="m">—</span>';
-    return head('Configuración','Datos del taller y conexión con Google Drive',`<button class="btn" onclick="editCfg()">Editar datos</button>`)+`<div class="card info"><div><small>Nombre del taller</small><b>${esc(c.n)}</b></div><div><small>Dirección</small>${v(c.a)}</div><div><small>Teléfono</small>${v(c.t)}</div><div><small>Mensaje al pie del ticket</small>${v(c.f)}</div><div><small>Logotipo</small>${c.l?`<img src="${c.l}" alt="Logotipo" style="max-height:70px">`:'<span class="m">Sin logotipo</span>'}</div><div><small>Google Drive</small>${c.cid?(gon()?'<span class="ok">Conectado</span>':'Client ID guardado · sin conectar'):'<span class="m">Sin configurar</span>'}</div><div><small>Dirección de esta página (regístrala en Google Cloud)</small><b>${esc(location.origin)}</b></div></div>`;
+    return head('Configuración','Datos del taller y conexión con Google Drive',`<button class="btn" onclick="editCfg()">Editar datos</button>`)+`<div class="card info"><div><small>Nombre del taller</small><b>${esc(c.n)}</b></div><div><small>Dirección</small>${v(c.a)}</div><div><small>Teléfono</small>${v(c.t)}</div><div><small>Mensaje al pie del ticket</small>${v(c.f)}</div><div><small>Logotipo</small>${c.l?`<img src="${safeImage(c.l)}" alt="Logotipo" style="max-height:70px">`:'<span class="m">Sin logotipo</span>'}</div><div><small>Google Drive</small>${c.cid?(gon()?'<span class="ok">Conectado</span>':'Client ID guardado · sin conectar'):'<span class="m">Sin configurar</span>'}</div><div><small>Dirección de esta página (regístrala en Google Cloud)</small><b>${esc(location.origin)}</b></div></div>`;
   }
 };
 
@@ -325,12 +397,12 @@ function card(o){
   return `<div class="card job"><div class="jh"><div><div class="jt">${esc(v.m)} ${esc(v.mo)} ${esc(v.a)}</div><span class="m">${esc(v.pl)} · ${esc(c.n)}</span></div>${bd(o.estado)}</div>
   <div><small class="m">Falla reportada</small><br>${esc(o.falla)}</div>
   ${t.length?`<div>${t.filter(x=>x.s!='h').slice(0,3).map(x=>`<div class="tk"><span class="dot t${'peh'.indexOf(x.s)}"></span>${esc(x.t)}</div>`).join('')||'<span class="ok">Todas las tareas hechas</span>'}</div><div><div class="pg" style="margin:0"><div style="width:${pct}%"></div></div><small class="m">${h} de ${t.length} tareas hechas</small></div>`:'<span class="m">Sin tareas registradas</span>'}
-  ${o.fotos.length?`<div class="strip">${o.fotos.slice(-3).map(f=>`<img src="${f.s}" alt="${esc(f.e)}">`).join('')}</div>`:''}
+  ${o.fotos.length?`<div class="strip">${o.fotos.slice(-3).map(f=>`<img src="${safeImage(f.s)}" alt="${esc(f.e)}">`).join('')}</div>`:''}
   <div class="row"><button class="btn sm" onclick="openId='${o.id}';render()">Abrir</button>${can('c')?`<button class="btn sec sm" onclick="nVeh('${v.id}')">${ic('edit')}Editar vehículo</button>`:''}</div></div>`;
 }
 
 function rows(r){
-  return `<div class="tw"><table><tr><th>Folio</th><th>Cliente</th><th>Vehículo</th><th>Estado</th>${can('p')?'<th>Total</th><th>Saldo</th>':''}<th></th></tr>${r.map(o=>`<tr><td class="folio">${o.folio}</td><td>${esc(C(o.cid).n)}</td><td>${esc(Vh(o.vid).m)} ${esc(Vh(o.vid).mo)} <span class="m">${esc(Vh(o.vid).pl)}</span></td><td>${bd(o.estado)}</td>${can('p')?`<td class="num">${$(tot(o))}</td><td class="num ${sal(o)>0?'neg':'ok'}">${$(sal(o))}</td>`:''}<td><button class="btn sec sm" onclick="openId='${o.id}';render()">Ver</button></td></tr>`).join('')}</table></div>`;
+  return `<div class="tw"><table><tr><th>Folio</th><th>Cliente</th><th>Vehículo</th><th>Estado</th>${can('p')?'<th>Total</th><th>Saldo</th>':''}<th></th></tr>${r.map(o=>`<tr><td class="folio">${esc(o.folio)}</td><td>${esc(C(o.cid).n)}</td><td>${esc(Vh(o.vid).m)} ${esc(Vh(o.vid).mo)} <span class="m">${esc(Vh(o.vid).pl)}</span></td><td>${bd(o.estado)}</td>${can('p')?`<td class="num">${$(tot(o))}</td><td class="num ${sal(o)>0?'neg':'ok'}">${$(sal(o))}</td>`:''}<td><button class="btn sec sm" onclick="openId='${o.id}';render()">Ver</button></td></tr>`).join('')}</table></div>`;
 }
 function otbl(){
   const r=db.orders.filter(o=>has(o.folio+C(o.cid).n+Vh(o.vid).pl+o.estado)).reverse();
@@ -378,19 +450,19 @@ function hist(){
   return `<div class="head"><div><button class="btn sec sm" onclick="go('${can('c')?'vehiculos':'ordenes'}')">${ic('back')}Volver</button></div></div>
   <h1>${esc(v.m)} ${esc(v.mo)} ${esc(v.a)}</h1><p class="m">Placas ${esc(v.pl)} · ${esc(v.km)} km${v.vin?' · VIN '+esc(v.vin):''} · Propietario: ${esc(c.n)}</p>
   <div class="stats">${stat('orders','Visitas',os.length)}${mon?stat('cash','Total pagado',$(os.reduce((s,o)=>s+pd(o),0)))+stat('wallet','Saldo pendiente',$(os.reduce((s,o)=>s+Math.max(sal(o),0),0))):''}</div>
-  <h3>Visitas al taller</h3>${os.length?`<div class="tw"><table><tr><th>Fecha</th><th>Folio</th><th>Falla y trabajos</th><th>Estado</th>${mon?'<th>Total</th><th>Saldo</th>':''}<th></th></tr>${os.map(o=>`<tr><td class="num">${fd(o.fecha)}</td><td class="folio">${o.folio}</td><td>${esc(o.falla)}<br><span class="m">Trabajos: ${lst(o.jobs)}<br>Piezas: ${lst(o.parts)}${o.fotos.length?`<br>${o.fotos.length} foto(s)`:''}</span></td><td>${bd(o.estado)}</td>${mon?`<td class="num">${$(tot(o))}</td><td class="num ${sal(o)>0?'neg':'ok'}">${$(sal(o))}</td>`:''}<td><button class="btn sec sm" onclick="openV=null;openId='${o.id}';render()">Ver</button></td></tr>`).join('')}</table></div>`:empty('Este vehículo aún no tiene visitas.','car')}`;
+  <h3>Visitas al taller</h3>${os.length?`<div class="tw"><table><tr><th>Fecha</th><th>Folio</th><th>Falla y trabajos</th><th>Estado</th>${mon?'<th>Total</th><th>Saldo</th>':''}<th></th></tr>${os.map(o=>`<tr><td class="num">${fd(o.fecha)}</td><td class="folio">${esc(o.folio)}</td><td>${esc(o.falla)}<br><span class="m">Trabajos: ${lst(o.jobs)}<br>Piezas: ${lst(o.parts)}${o.fotos.length?`<br>${o.fotos.length} foto(s)`:''}</span></td><td>${bd(o.estado)}</td>${mon?`<td class="num">${$(tot(o))}</td><td class="num ${sal(o)>0?'neg':'ok'}">${$(sal(o))}</td>`:''}<td><button class="btn sec sm" onclick="openV=null;openId='${o.id}';render()">Ver</button></td></tr>`).join('')}</table></div>`:empty('Este vehículo aún no tiene visitas.','car')}`;
 }
 
 function detalle(){
-  const o=O(),c=C(o.cid),v=Vh(o.vid),idx=ES.indexOf(o.estado),lv=live(o),lk=o.estado=='Entregado',ed=can('t')&&lv&&!lk;
+  const o=O(),c=C(o.cid),v=Vh(o.vid),idx=ES.indexOf(o.estado),lv=live(o),lk=o.estado=='Entregado',ed=can('t')&&lv&&!lk,charges=ed&&can('o');
   const pct=tot(o)>0?Math.min(100,pd(o)/tot(o)*100):0;
   const th=o.tareas.filter(x=>x.s=='h').length,tp=o.tareas.length?th/o.tareas.length*100:0;
   const todoOk=ed&&o.tareas.length&&th==o.tareas.length&&['Recibido','Diagnóstico','Pendiente de autorización','Reparación'].includes(o.estado);
   const tareas=`<h3>Avance del trabajo</h3><div class="card"><div class="pg" style="margin-top:0"><div style="width:${tp}%"></div></div><p class="m">${th} de ${o.tareas.length} tareas hechas</p>${o.tareas.map((t,n)=>`<div class="tk2"><button class="chip t${'peh'.indexOf(t.s)}" ${ed?`onclick="cycT(${n})" title="Clic para cambiar el estado"`:'disabled'}>${TS[t.s]}</button><span style="flex:1;min-width:140px">${t.s=='h'?`<s>${esc(t.t)}</s>`:esc(t.t)}</span>${ed?`<button class="btn sec sm" onclick="editT(${n})">Editar</button><button class="btn red sm" onclick="delT(${n})">${ic('x')}</button>`:''}</div>`).join('')||'<p class="m">Aún no hay tareas. Agrega lo que se está haciendo y lo que se va a hacer.</p>'}${todoOk?`<p class="ok">Todas las tareas están hechas. <button class="btn sm" onclick="setSt('Terminado')">Marcar como Terminado</button></p>`:''}${ed?`<p><button class="btn sec sm" onclick="addT()">${ic('plus')}Agregar tarea</button></p>`:''}</div>`;
-  const items=(k,t)=>`<h3>${t}</h3><div class="tw"><table><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>Subtotal</th><th>Autorización</th></tr>${o[k].map((i,n)=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td class="num">${$(i.p)}</td><td class="num">${$(i.q*i.p)}</td><td>${i.aut?'<span class="ok">Autorizado</span>':`<span class="pend">Pendiente</span> ${can('o')&&lv&&!lk?`<button class="btn sec sm" onclick="auth('${k}',${n})">Autorizar</button>`:''}`}${ed?` <button class="btn sec sm" onclick="editIt('${k}',${n})">Editar</button> <button class="btn red sm" onclick="delIt('${k}',${n})">${ic('x')}</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="m">Sin registros</td></tr>'}</table></div>${ed?`<button class="btn sec sm" onclick="addIt('${k}')">${ic('plus')}Agregar</button>`:''}`;
-  const pays=can('p')?`<h3>Pagos</h3><div class="tw"><table><tr><th>Fecha</th><th>Método</th><th>Importe</th><th>Referencia</th><th>Usuario</th><th></th></tr>${o.pays.map((p,n)=>`<tr><td class="num">${fd(p.f)}</td><td>${p.t}</td><td class="num">${p.void?`<s>${$(p.m)}</s> <span class="neg">Cancelado</span>`:$(p.m)}</td><td>${esc(p.r)}</td><td>${esc(p.u)}</td><td>${p.void?'':`<button class="btn sec sm" onclick="tk('p',${n})">Ticket</button> ${can('a')?`<button class="btn red sm" onclick="vp(${n})">Cancelar</button>`:''}`}</td></tr>`).join('')||'<tr><td colspan="6" class="m">Sin pagos</td></tr>'}</table></div>${lv?`<button class="btn sm" onclick="addPay()">${ic('plus')}Registrar pago</button>`:''}`:'';
+  const items=(k,t)=>`<h3>${t}</h3><div class="tw"><table><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>Subtotal</th><th>Autorización</th></tr>${o[k].map((i,n)=>`<tr><td>${esc(i.d)}</td><td>${esc(i.q)}</td><td class="num">${$(i.p)}</td><td class="num">${$(i.q*i.p)}</td><td>${i.aut?'<span class="ok">Autorizado</span>':`<span class="pend">Pendiente</span> ${can('o')&&lv&&!lk?`<button class="btn sec sm" onclick="auth('${k}',${n})">Autorizar</button>`:''}`}${charges?` <button class="btn sec sm" onclick="editIt('${k}',${n})">Editar</button> <button class="btn red sm" onclick="delIt('${k}',${n})">${ic('x')}</button>`:''}</td></tr>`).join('')||'<tr><td colspan="5" class="m">Sin registros</td></tr>'}</table></div>${charges?`<button class="btn sec sm" onclick="addIt('${k}')">${ic('plus')}Agregar</button>`:''}`;
+  const pays=can('p')?`<h3>Pagos</h3><div class="tw"><table><tr><th>Fecha</th><th>Método</th><th>Importe</th><th>Referencia</th><th>Usuario</th><th></th></tr>${o.pays.map((p,n)=>`<tr><td class="num">${fd(p.f)}</td><td>${esc(p.t)}</td><td class="num">${p.void?`<s>${$(p.m)}</s> <span class="neg">Cancelado</span>`:$(p.m)}</td><td>${esc(p.r)}</td><td>${esc(p.u)}</td><td>${p.void?'':`<button class="btn sec sm" onclick="tk('p',${n})">Ticket</button> ${can('a')?`<button class="btn red sm" onclick="vp(${n})">Cancelar</button>`:''}`}</td></tr>`).join('')||'<tr><td colspan="6" class="m">Sin pagos</td></tr>'}</table></div>${lv?`<button class="btn sm" onclick="addPay()">${ic('plus')}Registrar pago</button>`:''}`:'';
   const gs=db.cfg.cid?(gon()?`<span class="ok">${ic('cloud')} Google Drive conectado</span>`:`<button class="btn sec sm" onclick="gconn()">${ic('cloud')}Conectar Google Drive</button>`):'<span class="m">Drive sin configurar (Configuración)</span>';
-  const fotos=`<h3>Fotografías de avance</h3>${o.fotos.length?`<div class="ph">${o.fotos.map((f,n)=>`<button onclick="verFoto(${n})"><img src="${f.s}" alt="${esc(f.e)}"><span><b>${f.e}</b> ${esc(f.d)}${f.i?'<br><span class="m">En Google Drive</span>':''}</span></button>`).join('')}</div>`:'<p class="m">Sin fotografías todavía.</p>'}<div class="row">${ed?`<button class="btn sec sm" onclick="addFoto()">${ic('cam')}Agregar foto</button>`:''}${gs}${can('a')&&o.fotos.length?`<button class="btn red sm" onclick="limpiaFotos()">${ic('x')}Borrar todas las fotos</button>`:''}</div>`;
+  const fotos=`<h3>Fotografías de avance</h3>${o.fotos.length?`<div class="ph">${o.fotos.map((f,n)=>`<button onclick="verFoto(${n})"><img src="${safeImage(f.s)}" alt="${esc(f.e)}"><span><b>${esc(f.e)}</b> ${esc(f.d)}${f.i?'<br><span class="m">En Google Drive</span>':''}</span></button>`).join('')}</div>`:'<p class="m">Sin fotografías todavía.</p>'}<div class="row">${ed?`<button class="btn sec sm" onclick="addFoto()">${ic('cam')}Agregar foto</button>`:''}${gs}${can('a')&&o.fotos.length?`<button class="btn red sm" onclick="limpiaFotos()">${ic('x')}Borrar todas las fotos</button>`:''}</div>`;
   return `<div class="head"><div><button class="btn sec sm" onclick="go('ordenes')">${ic('back')}Órdenes</button></div><div class="acts">
   ${ed?`<button class="btn sec sm" onclick="editOrd()">${ic('edit')}Editar orden</button>`:''}
   <button class="btn sec sm" onclick="openV='${v.id}';openId=null;render()">${ic('clock')}Historial</button>
@@ -400,7 +472,7 @@ function detalle(){
   ${can('p')?`<button class="btn sm" onclick="tk('p')">${ic('print')}Comprobante de pago</button>`:''}
   ${o.ent?`<button class="btn sec sm" onclick="tk('e')">${ic('print')}Acta de entrega</button>`:''}
   ${can('a')&&lv?`<button class="btn red sm" onclick="cancelO()">${ic('x')}Cancelar orden</button>`:''}</div></div>
-  <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px;flex-wrap:wrap"><h1>${o.folio}</h1>${bd(o.estado)}</div>
+  <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px;flex-wrap:wrap"><h1>${esc(o.folio)}</h1>${bd(o.estado)}</div>
   <div class="${can('p')?'grid2':''}"><div class="card"><div class="info">
    <div><small>Cliente</small><b>${esc(c.n)}</b>${can('c')?`<br><span class="m">${esc(c.t)}</span>`:''}</div>
    <div><small>Vehículo</small><b>${esc(v.m)} ${esc(v.mo)} ${esc(v.a)}</b> ${can('c')?`<button class="btn sec sm" onclick="nVeh('${v.id}')">${ic('edit')}</button>`:''}<br><span class="m">Placas ${esc(v.pl)} · ${esc(v.km)} km</span></div>
@@ -408,7 +480,7 @@ function detalle(){
    <div><small>Diagnóstico</small>${esc(o.diag)||'<span class="m">Sin diagnóstico</span>'} ${ed?`<button class="btn sec sm" onclick="diag()">Editar</button>`:''}</div>
    <div><small>Responsable</small>${esc(o.resp)}</div>
    <div><small>Ingreso</small>${fd(o.fecha)}</div>
-   ${o.ent?`<div><small>Entrega</small>${esc(o.ent.q)} · ${o.ent.c}<br><span class="m">${fd(o.ent.f)}</span></div>`:''}</div></div>
+   ${o.ent?`<div><small>Entrega</small>${esc(o.ent.q)} · ${esc(o.ent.c)}<br><span class="m">${fd(o.ent.f)}</span></div>`:''}</div></div>
   ${can('p')?`<div class="card sum"><span class="m">Saldo pendiente</span><div class="big ${sal(o)>0?'neg':'ok'}">${$(sal(o))}</div><div class="pg"><div style="width:${pct}%"></div></div><p><span class="m">Subtotal</span><b class="num">${$(sub(o))}</b></p>${o.disc?`<p><span class="m">Descuento</span><b class="num">-${$(o.disc)}</b></p>`:''}<p><span class="m">Total autorizado</span><b class="num">${$(tot(o))}</b></p><p><span class="m">Pagado</span><b class="num">${$(pd(o))}</b></p>${can('a')&&lv?`<button class="btn sec sm" onclick="descto()">${ic('percent')}Descuento</button>`:''}</div>`:''}</div>
   ${lv?`<div class="card steps">${ES.map((e,i)=>`<button class="st ${i<idx?'done':''} ${i==idx?'cur':''}" onclick="setSt('${e}')"><i>${i<idx?ic('check'):i+1}</i><span>${e}</span></button>`).join('')}</div>`:`<div class="card" style="margin-top:16px"><b class="neg">Orden cancelada</b><br>${esc(o.canc?.r)} <span class="m">· ${esc(o.canc?.u)} · ${o.canc?fd(o.canc.f):''}</span></div>`}
   ${o.estado=='Entregado'?'<p class="m">Vehículo entregado: ya no aparece en el tablero y la orden quedó bloqueada. Puedes borrar las fotos de avance si ya no las necesitas.</p>':''}
@@ -448,10 +520,10 @@ function delT(n){const o=O(),t=o.tareas[n];if(!confirm('¿Eliminar esta tarea?')
 
 function addFoto(){
   const o=O();
-  if(db.cfg.cid&&!gon()&&!confirm('Google Drive no está conectado.\n\nAceptar: guardar la foto solo en este navegador por ahora.\nCancelar: conectar Google Drive primero.'))return gconn();
+  if(db.cfg.cid&&!gon()&&!confirm('Google Drive no está conectado.\n\nAceptar: guardar la foto en el sistema.\nCancelar: conectar Google Drive primero.'))return gconn();
   form('Agregar fotografía',[{n:'i',l:'Foto',t:'file'},{n:'e',l:'Etapa',o:['Antes','Durante','Después'].map(x=>[x,x])},{n:'d',l:'Descripción (qué se le hizo o se le va a hacer)',r:false}],r=>{
     if(!r.i||!r.i.size){alert('Elige una imagen.');return false}
-    const via=gon();toast(via?'Subiendo foto a Google Drive…':'Guardando foto…');
+    const via=gon(),currentSession=session;toast(via?'Subiendo foto a Google Drive…':'Guardando foto…');
     (async()=>{
       try{
         const ft={id:uid(),e:r.e,d:r.d,u:me.user,f:new Date().toISOString()};
@@ -462,12 +534,14 @@ function addFoto(){
           const g=await gup(await(await fetch(full)).blob(),`${o.folio}_${r.e}_${day(ft.f)}_${ft.id}.jpg`,par);
           ft.i=g.id;ft.w=g.webViewLink;
         }else ft.s=await img(r.i,900,'image/jpeg',.6);
+        if(session!==currentSession)return;
         o.fotos.push(ft);
-        if(!save()){o.fotos.pop();toast('');return}
-        log('Foto agregada',`${o.folio}: ${r.e}${ft.i?' (Drive)':''}`);toast(ft.i?'Foto guardada en Google Drive':'Foto guardada',2500);render();
+        log('Foto agregada',`${o.folio}: ${r.e}${ft.i?' (Drive)':''}`);
+        if(!await save()){if(ft.i)await gdel(ft.i);toast('');return}
+        toast(ft.i?'Foto guardada en Google Drive':'Foto guardada',2500);render();
       }catch(e){
         toast('');
-        if(String(e.message).includes('404')){delete db.cfg.df;delete o.df;save()}
+        if(session===currentSession&&String(e.message).includes('404')){delete o.df;save()}
         alert(e.message=='auth'?'La sesión de Google venció. Conecta Google Drive de nuevo e inténtalo otra vez.':'No se pudo guardar la foto ('+e.message+'). Si usas Drive, vuelve a conectarlo e inténtalo de nuevo.');
         render();
       }
@@ -477,21 +551,30 @@ function addFoto(){
 function verFoto(n){
   const f=O().fotos[n];
   dlg.style.width='min(640px,94vw)';
-  dlg.innerHTML=`<img id="fi" src="${f.s}" alt="" style="width:100%;border-radius:10px"><p><b>${f.e}</b> · ${esc(f.d)}<br><span class="m">${esc(f.u)} · ${fd(f.f)}</span></p><div class="row"><button class="btn sec" onclick="dlg.close()">Cerrar</button>${f.w?`<a class="btn sec" href="${esc(f.w)}" target="_blank" rel="noopener">Abrir en Drive</a>`:''}${can('t')?`<button class="btn red" onclick="delFoto(${n})">Eliminar</button>`:''}</div>`;
+  dlg.innerHTML=`<img id="fi" src="${safeImage(f.s)}" alt="" style="width:100%;border-radius:10px"><p><b>${esc(f.e)}</b> · ${esc(f.d)}<br><span class="m">${esc(f.u)} · ${fd(f.f)}</span></p><div class="row"><button class="btn sec" onclick="dlg.close()">Cerrar</button>${typeof f.w==='string'&&f.w.startsWith('https://drive.google.com/')?`<a class="btn sec" href="${esc(f.w)}" target="_blank" rel="noopener">Abrir en Drive</a>`:''}${can('t')?`<button class="btn red" onclick="delFoto(${n})">Eliminar</button>`:''}</div>`;
   dlg.showModal();
   if(f.i&&gon())gapi(`https://www.googleapis.com/drive/v3/files/${f.i}?alt=media`).then(r=>r.blob()).then(b=>{const e=document.getElementById('fi');if(e)e.src=URL.createObjectURL(b)}).catch(()=>{});
 }
 async function delFoto(n){
-  const o=O(),f=o.fotos[n];
-  if(!confirm('¿Eliminar esta fotografía?'+(f.i?' También se borrará de Google Drive.':'')))return;
-  if(f.i){const ok=await gdel(f.i);if(!ok&&!confirm('No se pudo borrar de Google Drive (¿no está conectado?). ¿Quitarla solo del sistema? Seguirá en tu Drive.'))return}
-  o.fotos.splice(n,1);log('Foto eliminada',`${o.folio}: ${f.e}`);dlg.close();render();
+  const order=O(),photo=order.fotos[n];
+  if(!confirm('¿Eliminar esta fotografía?'+(photo.i?' También se intentará borrar de Google Drive.':'')))return;
+  order.fotos.splice(n,1);
+  log('Foto eliminada',`${order.folio}: ${photo.e}`);
+  dlg.close();
+  if(await save()&&photo.i&&!await gdel(photo.i)){
+    toast('Se quitó del sistema. El archivo sigue en Google Drive.',4000);
+  }
 }
 async function limpiaFotos(){
-  const o=O();if(!o.fotos.length)return;
-  if(!confirm(`¿Borrar las ${o.fotos.length} fotos de ${o.folio}? También se eliminarán de Google Drive.`))return;
-  if(o.fotos.some(f=>f.i)){const ok=o.df?await gdel(o.df):false;if(!ok&&!confirm('No se pudieron borrar de Google Drive (¿no está conectado?). ¿Quitarlas solo del sistema? Seguirán en tu Drive.'))return}
-  const n=o.fotos.length;o.fotos=[];delete o.df;log('Fotos borradas',`${o.folio}: ${n} foto(s)`);render();
+  const order=O();
+  if(!order.fotos.length)return;
+  if(!confirm(`¿Borrar las ${order.fotos.length} fotos de ${order.folio}?`))return;
+  const photos=order.fotos;
+  order.fotos=[];delete order.df;
+  log('Fotos borradas',`${order.folio}: ${photos.length} foto(s)`);
+  if(!await save())return;
+  const results=await Promise.all(photos.filter(photo=>photo.i).map(photo=>gdel(photo.i)));
+  if(results.includes(false))toast('Se quitaron del sistema. Algunos archivos siguen en Google Drive.',4000);
 }
 
 function setSt(v){
@@ -568,22 +651,23 @@ function repo(){
   <h3>Clientes deudores</h3>${dl.length?`<div class="tw"><table><tr><th>Cliente</th><th>Órdenes sin liquidar</th><th>Antigüedad</th><th>Saldo pendiente</th><th></th></tr>${dl.map(([id,d])=>`<tr><td><b>${esc(C(id).n)}</b></td><td>${d.n}</td><td>${Math.floor((Date.now()-new Date(d.f))/864e5)} días</td><td class="num neg">${$(d.s)}</td><td><button class="btn sec sm" onclick="waDeb('${id}',${d.s})">${ic('chat')}Recordar</button></td></tr>`).join('')}</table></div>`:empty('No hay saldos pendientes. Todo está liquidado.','check')}`;
 }
 
-function nUser(){
-  form('Nuevo usuario',[{n:'u',l:'Usuario (letras y números)'},{n:'p',l:'Contraseña (mínimo 6 caracteres)',t:'password'},{n:'r',l:'Rol',o:[['cajero','Recepcionista / cajero'],['mecanico','Mecánico'],['admin','Administrador']]}],r=>{
-    if(!/^[a-z0-9_.-]+$/i.test(r.u)){alert('El usuario solo puede tener letras, números, punto, guion y guion bajo.');return false}
-    if(db.users.some(x=>x.user.toLowerCase()==r.u.toLowerCase())){alert('Ese usuario ya existe.');return false}
-    if(r.p.length<6){alert('La contraseña debe tener al menos 6 caracteres.');return false}
-    db.users.push({user:r.u,pw:r.p,rol:r.r});log('Usuario creado',`${r.u} (${r.r})`);render();
-  });
+async function cpw(){
+  try{
+    await backend.resetPassword();
+    toast('Se envió un enlace para cambiar tu contraseña.',4000);
+  }catch(error){
+    console.error(error);
+    alert('No se pudo enviar el correo para cambiar la contraseña.');
+  }
 }
-function cpw(u){
-  const x=db.users.find(a=>a.user==u);if(!x)return;
-  form('Nueva contraseña de '+esc(u),[{n:'p',l:'Contraseña (mínimo 6 caracteres)',t:'password'}],r=>{
-    if(r.p.length<6){alert('La contraseña debe tener al menos 6 caracteres.');return false}
-    x.pw=r.p;log('Contraseña cambiada',u);render();
-  });
+function togU(id){
+  if(!can('a')||id===me.id)return;
+  const user=db.users.find(entry=>entry.id===id);
+  if(!user)return;
+  user.on=user.on===false;
+  log(user.on?'Usuario activado':'Usuario desactivado',user.user);
+  render();
 }
-function togU(u){const x=db.users.find(a=>a.user==u);if(!x)return;x.on=x.on===false;log(x.on===false?'Usuario desactivado':'Usuario activado',u);render()}
 function editCfg(){
   const c=db.cfg;
   form('Datos del taller',[{n:'n',l:'Nombre del taller',v:c.n},{n:'a',l:'Dirección',r:false,v:c.a},{n:'t',l:'Teléfono',r:false,v:c.t},{n:'f',l:'Mensaje al pie del ticket',r:false,v:c.f},{n:'cid',l:'Google Client ID (para guardar fotos en Drive)',r:false,v:c.cid},{n:'l',l:'Logotipo (opcional)',t:'file',r:false}],r=>{
@@ -597,59 +681,90 @@ function editCfg(){
 
 function tk(mode,n){
   const o=O(),c=C(o.cid),v=Vh(o.vid),cf=db.cfg;
-  const rows=a=>a.filter(i=>i.aut).map(i=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td>${$(i.q*i.p)}</td></tr>`).join('')||'<tr><td colspan="3">—</td></tr>';
+  const rows=a=>a.filter(i=>i.aut).map(i=>`<tr><td>${esc(i.d)}</td><td>${esc(i.q)}</td><td>${$(i.q*i.p)}</td></tr>`).join('')||'<tr><td colspan="3">—</td></tr>';
   const T={c:'Cotización / presupuesto',r:'Comprobante de recepción',p:'Comprobante de pago',e:'Acta de entrega del vehículo'}[mode];
-  let h=`<div style="display:flex;gap:12px;align-items:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">${cf.l?`<img src="${cf.l}" style="max-height:60px" alt="">`:''}<div><div style="font-size:22px;font-weight:700">${esc(cf.n)}</div><small>${esc(cf.a)}${cf.t?' · Tel. '+esc(cf.t):''}</small></div></div><p><b>${T}</b><br>Folio ${o.folio} · ${new Date().toLocaleDateString('es-MX')}</p><p>Cliente: ${esc(c.n)}${can('c')?' · '+esc(c.t):''}<br>Vehículo: ${esc(v.m)} ${esc(v.mo)} ${esc(v.a)} · Placas ${esc(v.pl)}<br>Falla reportada: ${esc(o.falla)}</p>`;
+  let h=`<div style="display:flex;gap:12px;align-items:center;border-bottom:2px solid #000;padding-bottom:8px;margin-bottom:8px">${cf.l?`<img src="${safeImage(cf.l)}" style="max-height:60px" alt="">`:''}<div><div style="font-size:22px;font-weight:700">${esc(cf.n)}</div><small>${esc(cf.a)}${cf.t?' · Tel. '+esc(cf.t):''}</small></div></div><p><b>${T}</b><br>Folio ${esc(o.folio)} · ${new Date().toLocaleDateString('es-MX')}</p><p>Cliente: ${esc(c.n)}${can('c')?' · '+esc(c.t):''}<br>Vehículo: ${esc(v.m)} ${esc(v.mo)} ${esc(v.a)} · Placas ${esc(v.pl)}<br>Falla reportada: ${esc(o.falla)}</p>`;
   if(mode=='p'){
     const ok=o.pays.filter(p=>!p.void),cur=n!=null?o.pays[n]:ok[ok.length-1];
-    h+=`<b>Trabajos y mano de obra</b><table><tr><th>Concepto</th><th>Cant.</th><th>Importe</th></tr>${rows(o.jobs)}</table><br><b>Piezas</b><table><tr><th>Concepto</th><th>Cant.</th><th>Importe</th></tr>${rows(o.parts)}</table><p>Subtotal: ${$(sub(o))}<br>${o.disc?`Descuento: -${$(o.disc)}<br>`:''}Total: <b>${$(tot(o))}</b><br>Pago actual: <b>${cur?$(cur.m)+' ('+cur.t+')':'—'}</b><br>Pagos acumulados: <b>${$(pd(o))}</b><br>Saldo restante: <b>${$(sal(o))}</b></p>`;
+    h+=`<b>Trabajos y mano de obra</b><table><tr><th>Concepto</th><th>Cant.</th><th>Importe</th></tr>${rows(o.jobs)}</table><br><b>Piezas</b><table><tr><th>Concepto</th><th>Cant.</th><th>Importe</th></tr>${rows(o.parts)}</table><p>Subtotal: ${$(sub(o))}<br>${o.disc?`Descuento: -${$(o.disc)}<br>`:''}Total: <b>${$(tot(o))}</b><br>Pago actual: <b>${cur?$(cur.m)+' ('+esc(cur.t)+')':'—'}</b><br>Pagos acumulados: <b>${$(pd(o))}</b><br>Saldo restante: <b>${$(sal(o))}</b></p>`;
   }
   if(mode=='c'){
-    const L=a=>a.map(i=>`<tr><td>${esc(i.d)}</td><td>${i.q}</td><td>${$(i.q*i.p)}</td><td>${i.aut?'Autorizado':'Pendiente'}</td></tr>`).join('')||'<tr><td colspan="4">—</td></tr>';
+    const L=a=>a.map(i=>`<tr><td>${esc(i.d)}</td><td>${esc(i.q)}</td><td>${$(i.q*i.p)}</td><td>${i.aut?'Autorizado':'Pendiente'}</td></tr>`).join('')||'<tr><td colspan="4">—</td></tr>';
     const H='<tr><th>Concepto</th><th>Cant.</th><th>Importe</th><th>Estado</th></tr>';
     const t=[...o.jobs,...o.parts].reduce((s,i)=>s+i.q*i.p,0);
     h+=`<b>Trabajos y mano de obra</b><table>${H}${L(o.jobs)}</table><br><b>Piezas</b><table>${H}${L(o.parts)}</table><p>Total estimado: <b>${$(t)}</b><br>Esta cotización no es comprobante de pago.</p><div style="margin-top:60px;width:50%;border-top:1px solid #000;text-align:center;padding-top:4px">Firma de autorización del cliente</div>`;
   }
   if(mode=='e'&&o.ent){
-    h+=`<p>Entregado a: <b>${esc(o.ent.q)}</b><br>Fecha: ${fd(o.ent.f)}<br>Conformidad: <b>${o.ent.c}</b>${o.ent.n?'<br>Observaciones: '+esc(o.ent.n):''}<br>Saldo pendiente al entregar: <b>${$(o.ent.s)}</b></p><div style="display:flex;gap:40px;margin-top:60px"><div style="flex:1;border-top:1px solid #000;text-align:center;padding-top:4px">Firma de quien recibe</div><div style="flex:1;border-top:1px solid #000;text-align:center;padding-top:4px">Por el taller</div></div>`;
+    h+=`<p>Entregado a: <b>${esc(o.ent.q)}</b><br>Fecha: ${fd(o.ent.f)}<br>Conformidad: <b>${esc(o.ent.c)}</b>${o.ent.n?'<br>Observaciones: '+esc(o.ent.n):''}<br>Saldo pendiente al entregar: <b>${$(o.ent.s)}</b></p><div style="display:flex;gap:40px;margin-top:60px"><div style="flex:1;border-top:1px solid #000;text-align:center;padding-top:4px">Firma de quien recibe</div><div style="flex:1;border-top:1px solid #000;text-align:center;padding-top:4px">Por el taller</div></div>`;
   }
   h+=`<p style="margin-top:18px;text-align:center">${esc(cf.f)}</p>`;
   document.getElementById('tk').innerHTML=h;window.print();
 }
 
-function bk(){db.cfg.bk=Date.now();save();const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='respaldo-taller.json';a.click()}
+async function bk(){
+  db.cfg.bk=Date.now();
+  if(!await save())return;
+  const {users,...records}=db;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(records)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;link.download='respaldo-taller.json';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 
-/* Restaurar: valida, muestra qué trae el archivo, y no pierde los datos actuales si algo falla */
-function rs(e){
-  const inp=e.target,f=inp.files[0];if(!f)return;
-  f.text().then(t=>{
-    let d;
-    try{d=JSON.parse(t)}catch(x){inp.value='';return alert('El archivo no es un JSON válido: '+x.message)}
-    if(!d||typeof d!=='object'||Array.isArray(d)||!Array.isArray(d.users)||!(Array.isArray(d.orders)||Array.isArray(d.ordenes))){
-      inp.value='';return alert('El archivo no parece un respaldo del taller (faltan "users" u "orders").');
+async function rs(event){
+  if(!can('a'))return;
+  const input=event.target,file=input.files[0];
+  input.value='';
+  if(!file)return;
+  const currentSession=session;
+  try{
+    const data=JSON.parse(await file.text());
+    if(session!==currentSession)return;
+    const clients=data?.clients??data?.clientes;
+    const vehicles=data?.vehicles??data?.vehiculos;
+    const orders=data?.orders??data?.ordenes;
+    if(![clients,vehicles,orders].every(Array.isArray)){
+      throw new Error('El archivo debe contener clientes, vehículos y órdenes.');
     }
-    const n=k=>(Array.isArray(d[k])?d[k]:[]).length;
-    const nc=n('clients')||n('clientes'),nv=n('vehicles')||n('vehiculos'),no=n('orders')||n('ordenes');
-    const msg=`El respaldo contiene:\n• ${nc} cliente(s)\n• ${nv} vehículo(s)\n• ${no} orden(es)\n\nEsto reemplazará los datos actuales. ¿Continuar?`;
-    if(!confirm(msg)){inp.value='';return}
-    const prev=JSON.stringify(db),prevMe=me;
+    const msg=`El respaldo contiene ${clients.length} clientes, ${vehicles.length} vehículos y ${orders.length} órdenes. Reemplazará los registros actuales. ¿Continuar?`;
+    if(!confirm(msg))return;
+    const before=db;
+    const audit=Array.isArray(data.audit??data.bitacora)?(data.audit??data.bitacora):[];
+    const known=new Set(before.audit.map(({t,u,a,d})=>JSON.stringify([t,u,a,d])));
+    const imported=audit.filter(({t,u,a,d})=>!known.has(JSON.stringify([t,u,a,d])))
+      .map(({t,u,a,d})=>({id:uid(),t:String(t??''),u:String(u??''),a:String(a??''),d:String(d??'')}));
     try{
-      db=d;norm();
-      if(!save()){db=JSON.parse(prev);norm();me=prevMe;inp.value='';return}
-      me=db.users.find(u=>prevMe&&u.user==prevMe.user&&u.on!==false)||null;
-      if(me)log('Respaldo restaurado',`${db.clients.length} clientes, ${db.vehicles.length} vehículos, ${db.orders.length} órdenes`);
-      else sessionStorage.removeItem('tses');
-      view=me&&can('c')?'clientes':'panel';openId=null;openV=null;q='';
-      render();
-      toast(`Restaurado: ${db.clients.length} cliente(s), ${db.vehicles.length} vehículo(s), ${db.orders.length} orden(es)`,5000);
-    }catch(x){
-      db=JSON.parse(prev);norm();me=prevMe;
-      alert('No se pudo restaurar: '+x.message);render();
+      db={clients,vehicles,orders,cfg:data.cfg,seq:data.seq,users:before.users,audit:[...before.audit,...imported]};
+      db.orders.forEach(order=>{
+        if(Array.isArray(order.fotos))order.fotos.forEach(foto=>{if(!foto.id)foto.id=uid()});
+      });
+      norm();
+      encodeDocuments(structuredClone(db),me.rol);
+    }catch(error){
+      db=before;norm();
+      throw error;
     }
-  });
+    openId=null;openV=null;
+    log('Respaldo restaurado',`${clients.length} clientes, ${vehicles.length} vehículos, ${orders.length} órdenes`);
+    if(await save())toast('Respaldo restaurado',3500);
+  }catch(error){alert('No se pudo restaurar: '+error.message)}
 }
 
 render();
+(async()=>{
+  try{
+    const firebase=await import('./firebase-backend.js');
+    encodeDocuments=firebase.workshopDocuments;
+    backend=await firebase.connectFirebase();
+    if(backend)backend.observe(refreshSession);
+    else{loading=false;render()}
+  }catch(error){
+    console.error(error);
+    loading=false;
+    loadingError=location.protocol==='file:'?'Abre Auto Mars desde un servidor local, por ejemplo Live Server.':'No se pudo iniciar Firebase. Revisa la configuración y la conexión.';
+    render();
+  }
+})();
 </script>
 </body>
 </html>
